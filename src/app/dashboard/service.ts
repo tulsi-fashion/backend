@@ -9,11 +9,18 @@ import Size from '../../models/Size';
 import PartialPayment from '../../models/PartialPayment';
 import Customer from '../../models/Customer';
 
+// Format a Date as YYYY-MM-DD in the server's local timezone.
+// Don't use toISOString(): it converts to UTC, so local midnight in IST
+// (+05:30) becomes the previous day and "today" queries yesterday.
+// On Render set TZ=Asia/Kolkata so "local" means the shop's timezone.
+const localISO = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 class DashboardService {
   async getDashboardStatsService(req: any) {
     try {
       const shopId = req.shopId;
-      const today = new Date().toISOString().slice(0, 10);
+      const today = localISO(new Date());
 
       const todaySalesData = await Sale.findOne({
         where: { shop_id: shopId, date: today },
@@ -106,6 +113,7 @@ class DashboardService {
         stock_alerts: stockAlerts,
       });
     } catch (error: any) {
+      console.error("[dashboard] getDashboardStatsService failed:", error?.message, error?.parent?.message ?? "");
       return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500);
     }
   }
@@ -129,7 +137,7 @@ class DashboardService {
       // ── Resolve the current period ─────────────────────────
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      const toISO = (d: Date) => d.toISOString().slice(0, 10);
+      const toISO = localISO;
 
       function startOf(unit: 'week' | 'month' | 'year', d: Date): Date {
         const n = new Date(d);
@@ -372,6 +380,7 @@ class DashboardService {
         by_payment_method: byPaymentMethod,
       });
     } catch (error: any) {
+      console.error("[dashboard] getAnalyticsService failed:", error?.message, error?.parent?.message ?? "", error?.sql ?? "");
       return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500);
     }
   }
