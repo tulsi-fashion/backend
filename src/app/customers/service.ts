@@ -6,6 +6,8 @@ import Sale from '../../models/Sale';
 import SaleItem from '../../models/SaleItem';
 import Credit from '../../models/Credit';
 import PartialPayment from '../../models/PartialPayment';
+import { db } from '../../config/db';
+import { lockShopForNumbering, ensureCustomerNo } from '../../common/invoiceNumber';
 
 class CustomerService {
   async createCustomerService(req: any) {
@@ -19,15 +21,20 @@ class CustomerService {
         return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC409, 'A customer with this phone number already exists');
       }
 
-      const customer = await Customer.create({
-        shop_id: shopId,
-        name,
-        phone,
-        phone_code: '91',
-        email: email || null,
-        company: company || null,
-        address: address || null,
-        notes: notes || null,
+      const customer = await db.transaction(async (t) => {
+        await lockShopForNumbering(shopId, t);
+        const c = await Customer.create({
+          shop_id: shopId,
+          name,
+          phone,
+          phone_code: '91',
+          email: email || null,
+          company: company || null,
+          address: address || null,
+          notes: notes || null,
+        }, { transaction: t });
+        await ensureCustomerNo(c, shopId, t);
+        return c;
       });
 
       return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC201, RES_MESSAGE.EM201, { customer });

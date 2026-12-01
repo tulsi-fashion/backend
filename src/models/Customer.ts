@@ -7,6 +7,7 @@ import {
   Default,
   CreatedAt,
   UpdatedAt,
+  Index,
 } from 'sequelize-typescript';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -17,6 +18,7 @@ export default class Customer extends Model {
   @Column(DataType.UUID)
   id!: string;
 
+  @Index({ name: 'customers_shop_customer_no_unique', unique: true })
   @Column({ type: DataType.UUID, allowNull: false })
   shop_id!: string;
 
@@ -40,6 +42,11 @@ export default class Customer extends Model {
 
   @Column({ type: DataType.TEXT, allowNull: true })
   notes!: string;
+
+  // Per-shop sequential customer number → "C172" in invoice numbers (INV-C172-0001)
+  @Index({ name: 'customers_shop_customer_no_unique', unique: true })
+  @Column({ type: DataType.INTEGER, allowNull: true })
+  customer_no!: number | null;
 
   @CreatedAt
   created_at!: Date;

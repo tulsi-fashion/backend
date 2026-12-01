@@ -52,6 +52,10 @@ export default class SaleItem extends Model {
   @Column({ type: DataType.DECIMAL(10, 2), defaultValue: 0 })
   cost!: number;
 
+  // True when this line was sold with stitching (custom measurements — see Stitching model)
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false })
+  stitching!: boolean;
+
   @CreatedAt
   created_at!: Date;
 

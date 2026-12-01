@@ -9,6 +9,7 @@ import morgan from 'morgan';
 import { createServer } from 'http';
 
 import { db } from './src/config/db';
+import { backfillCustomerNumbers } from './src/common/invoiceNumber';
 import { requestIdMiddleware } from './src/middleware/requestId';
 import { logger } from './src/utils/logger';
 import { startDatabaseBackupCron } from './src/cron/dbBackup';
@@ -29,6 +30,9 @@ import settingsRouter from './src/app/settings/router';
 import uploadsRouter from './src/app/uploads/router';
 import categoriesRouter from './src/app/categories/router';
 import sizesRouter from './src/app/sizes/router';
+import stitchingsRouter from './src/app/stitchings/router';
+import vendorsRouter from './src/app/vendors/router';
+import expensesRouter from './src/app/expenses/router';
 
 const app = express();
 app.disable('x-powered-by');
@@ -43,8 +47,18 @@ const httpServer = createServer(app);
     await db.authenticate();
     logger.info('PostgreSQL database connected successfully.');
 
+    // sync({ alter }) doesn't add new values to an existing Postgres ENUM — do it explicitly
+    await db.query(`DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'enum_credits_type') THEN
+        ALTER TYPE "enum_credits_type" ADD VALUE IF NOT EXISTS 'adjustment';
+      END IF;
+    END $$;`);
+
     await db.sync({ alter: true });
     logger.info('Tables synced successfully.');
+
+    // Give existing customers a per-shop number (C1, C2…) used in invoice numbers
+    await backfillCustomerNumbers(db);
   } catch (err) {
     logger.error('Database connection or sync error:', err);
   }
@@ -111,6 +125,9 @@ app.use('/api/settings', settingsRouter);
 app.use('/api/uploads', uploadsRouter);
 app.use('/api/categories', categoriesRouter);
 app.use('/api/sizes', sizesRouter);
+app.use('/api/stitchings', stitchingsRouter);
+app.use('/api/vendors', vendorsRouter);
+app.use('/api/expenses', expensesRouter);
 
 // 404 handler
 app.use((_req, res) => {

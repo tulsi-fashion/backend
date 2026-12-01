@@ -37,7 +37,8 @@ export default class Credit extends Model {
   customer_phone!: string;
 
   @Column({
-    type: DataType.ENUM('credit', 'payment', 'partial_settlement'),
+    // adjustment = due reduced because the bill was edited (subtracts from balance like a payment)
+    type: DataType.ENUM('credit', 'payment', 'partial_settlement', 'adjustment'),
     allowNull: false,
   })
   type!: string;

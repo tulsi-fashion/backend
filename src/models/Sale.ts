@@ -14,6 +14,7 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 import Customer from './Customer';
 import SaleItem from './SaleItem';
+import Stitching from './Stitching';
 
 @Table({ tableName: 'sales', timestamps: true, underscored: true })
 export default class Sale extends Model {
@@ -47,6 +48,10 @@ export default class Sale extends Model {
   @Column({ type: DataType.DECIMAL(10, 2), defaultValue: 0 })
   discount!: number;
 
+  // Sum of stitching piece prices — already included in subtotal
+  @Column({ type: DataType.DECIMAL(10, 2), allowNull: false, defaultValue: 0 })
+  stitching_charges!: number;
+
   @Column({ type: DataType.DECIMAL(10, 2), allowNull: false })
   total!: number;
 
@@ -77,8 +82,15 @@ export default class Sale extends Model {
   @Column({ type: DataType.STRING, allowNull: true })
   time!: string;
 
+  // How many times this bill was edited (see SaleEdit)
+  @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 0 })
+  edit_count!: number;
+
   @HasMany(() => SaleItem, { foreignKey: 'sale_id' })
   items!: SaleItem[];
+
+  @HasMany(() => Stitching, { foreignKey: 'sale_id', constraints: false })
+  stitchings!: Stitching[];
 
   @CreatedAt
   created_at!: Date;

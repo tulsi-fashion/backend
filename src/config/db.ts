@@ -17,6 +17,12 @@ import Category from '../models/Category';
 import Size from '../models/Size';
 import ProductVariant from '../models/ProductVariant';
 import ProductFile from '../models/ProductFile';
+import Stitching from '../models/Stitching';
+import SaleEdit from '../models/SaleEdit';
+import Vendor from '../models/Vendor';
+import VendorPurchase from '../models/VendorPurchase';
+import VendorPayment from '../models/VendorPayment';
+import Expense from '../models/Expense';
 
 export const db = new Sequelize({
   dialect: 'postgres',
@@ -40,5 +46,5 @@ export const db = new Sequelize({
     acquire: 30000,
     idle: 10000,
   },
-  models: [Shop, User, Product, ProductVariant, ProductFile, Purchase, Customer, Sale, SaleItem, Credit, PartialPayment, Category, Size],
+  models: [Shop, User, Product, ProductVariant, ProductFile, Purchase, Customer, Sale, SaleItem, Credit, PartialPayment, Category, Size, Stitching, SaleEdit, Vendor, VendorPurchase, VendorPayment, Expense],
 });
