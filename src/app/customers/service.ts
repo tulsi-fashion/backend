@@ -67,8 +67,36 @@ class CustomerService {
         offset,
       });
 
+      // Per-customer totals for this page of customers
+      const ids = customers.map(c => c.id);
+      const [salesAgg, dueAgg] = ids.length
+        ? await Promise.all([
+            Sale.findAll({
+              where: { customer_id: { [Op.in]: ids }, shop_id: shopId },
+              attributes: ['customer_id', [fn('SUM', col('total')), 'total_purchases'], [fn('COUNT', col('id')), 'invoice_count']],
+              group: ['customer_id'],
+              raw: true,
+            }) as Promise<any[]>,
+            PartialPayment.findAll({
+              where: { customer_id: { [Op.in]: ids }, shop_id: shopId, status: 'open' },
+              attributes: ['customer_id', [fn('SUM', col('amount_due')), 'balance_due']],
+              group: ['customer_id'],
+              raw: true,
+            }) as Promise<any[]>,
+          ])
+        : [[], []];
+      const salesById = new Map(salesAgg.map((r: any) => [r.customer_id, r]));
+      const dueById = new Map(dueAgg.map((r: any) => [r.customer_id, r]));
+
+      const customersWithStats = customers.map(c => ({
+        ...c.toJSON(),
+        total_purchases: Number(salesById.get(c.id)?.total_purchases || 0),
+        invoice_count: Number(salesById.get(c.id)?.invoice_count || 0),
+        balance_due: Number(dueById.get(c.id)?.balance_due || 0),
+      }));
+
       return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC200, RES_MESSAGE.EM200, {
-        customers,
+        customers: customersWithStats,
         total: count,
         page: Number(page),
         totalPages: Math.ceil(count / Number(limit)),
