@@ -1,4 +1,4 @@
-﻿import { Op } from 'sequelize';
+﻿import { Op, literal } from 'sequelize';
 import Handler from '../../common/handler';
 import { RES_MESSAGE, RES_STATUS, STATUS_CODE } from '../../common/statusMessageCode';
 import Product from '../../models/Product';
@@ -7,6 +7,14 @@ import ProductFile from '../../models/ProductFile';
 import Category from '../../models/Category';
 import Size from '../../models/Size';
 import Purchase from '../../models/Purchase';
+import Vendor from '../../models/Vendor';
+
+const VENDOR_INCLUDE = { model: Vendor, as: 'vendor_info', attributes: ['id', 'name', 'phone', 'vendor_code', 'is_active', 'is_deleted'], required: false };
+
+/** A product's vendor must be an active, non-deleted vendor of this shop. */
+async function findUsableVendor(shopId: string, vendorId: string, t?: any) {
+  return Vendor.findOne({ where: { id: vendorId, shop_id: shopId, is_deleted: false, is_active: true }, transaction: t });
+}
 import { db } from '../../config/db';
 
 class ProductService {
@@ -16,6 +24,7 @@ class ProductService {
       const {
         name,
         category_id,
+        vendor_id,
         variants, // Array<{ size_id: string; qty?: number; purchase_price?: number; selling_price?: number }>
         purchase_price,
         selling_price,
@@ -37,6 +46,15 @@ class ProductService {
       if (!categoryRow) {
         await t.rollback();
         return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC400, 'Category is not available');
+      }
+
+      if (!vendor_id) {
+        await t.rollback();
+        return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC400, 'Vendor is required');
+      }
+      if (!(await findUsableVendor(shopId, vendor_id, t))) {
+        await t.rollback();
+        return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC400, 'Vendor is not available (inactive or deleted)');
       }
 
       const sizeIds = variants.map((v: any) => v.size_id);
@@ -70,6 +88,7 @@ class ProductService {
           sku,
           name,
           category_id,
+          vendor_id,
           purchase_price: Number(purchase_price),
           selling_price: Number(selling_price),
           notes: notes || null,
@@ -202,12 +221,23 @@ class ProductService {
         where[Op.or] = [
           { name: { [Op.iLike]: `%${search}%` } },
           { sku: { [Op.iLike]: `%${search}%` } },
-          { '$variants.barcode$': { [Op.iLike]: `%${search}%` } },
+          // barcode match via subquery, so LIMIT/OFFSET stay per product (not per joined variant row)
+          {
+            id: {
+              [Op.in]: literal(
+                `(SELECT pv.product_id FROM product_variants pv WHERE pv.shop_id = ${db.escape(shopId)} AND pv.barcode ILIKE ${db.escape(`%${search}%`)})`
+              ),
+            },
+          },
         ];
       }
 
       if (category_id) {
         where.category_id = category_id;
+      }
+
+      if (req.query.vendor_id) {
+        where.vendor_id = req.query.vendor_id;
       }
 
       const offset = (Number(page) - 1) * Number(limit);
@@ -220,6 +250,7 @@ class ProductService {
             as: 'category_info',
             attributes: ['id', 'name', 'code'],
           },
+          VENDOR_INCLUDE,
           {
             model: ProductVariant,
             as: 'variants',
@@ -250,8 +281,9 @@ class ProductService {
         order: [['created_at', 'DESC']],
         limit: Number(limit),
         offset,
+        // count products, not product × variant × file join rows
         distinct: true,
-        subQuery: false,
+        col: 'id',
       });
 
       return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC200, RES_MESSAGE.EM200, {
@@ -318,6 +350,7 @@ class ProductService {
         where: { sku, shop_id: shopId, is_deleted: false },
         include: [
           { model: Category, as: 'category_info', attributes: ['id', 'name'] },
+          VENDOR_INCLUDE,
           {
             model: ProductVariant,
             as: 'variants',
@@ -347,6 +380,7 @@ class ProductService {
         where: { id, shop_id: shopId, is_deleted: false },
         include: [
           { model: Category, as: 'category_info', attributes: ['id', 'name', 'code'] },
+          VENDOR_INCLUDE,
           {
             model: ProductVariant,
             as: 'variants',
@@ -386,7 +420,7 @@ class ProductService {
     try {
       const { id } = req.params;
       const shopId = req.shopId;
-      const { name, category_id, purchase_price, selling_price, notes, photo_url, photo_urls, is_active } = req.body;
+      const { name, category_id, vendor_id, purchase_price, selling_price, notes, photo_url, photo_urls, is_active } = req.body;
 
       const product = await Product.findOne({ where: { id, shop_id: shopId, is_deleted: false } });
       if (!product) {
@@ -396,6 +430,15 @@ class ProductService {
       const updateData: any = {};
       if (name !== undefined) updateData.name = name;
       if (category_id !== undefined) updateData.category_id = category_id;
+      if (vendor_id !== undefined) {
+        // required: it can be changed, never cleared
+        if (!vendor_id) return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC400, 'Vendor is required');
+        // changing to another vendor needs an active one; keeping the current (even if now inactive) is fine
+        if (vendor_id !== product.vendor_id && !(await findUsableVendor(shopId, vendor_id))) {
+          return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC400, 'Vendor is not available (inactive or deleted)');
+        }
+        updateData.vendor_id = vendor_id;
+      }
       if (purchase_price !== undefined) updateData.purchase_price = Number(purchase_price);
       if (selling_price !== undefined) updateData.selling_price = Number(selling_price);
       if (notes !== undefined) updateData.notes = notes;

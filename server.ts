@@ -10,6 +10,7 @@ import { createServer } from 'http';
 
 import { db } from './src/config/db';
 import { backfillCustomerNumbers } from './src/common/invoiceNumber';
+import { backfillVendorCodes } from './src/app/vendors/service';
 import { requestIdMiddleware } from './src/middleware/requestId';
 import { logger } from './src/utils/logger';
 import { startDatabaseBackupCron } from './src/cron/dbBackup';
@@ -54,11 +55,17 @@ const httpServer = createServer(app);
       END IF;
     END $$;`);
 
+    // Vendor mobile uniqueness moved to a partial index (non-deleted vendors only); drop the old full one
+    await db.query('DROP INDEX IF EXISTS "vendors_shop_phone_unique"');
+
     await db.sync({ alter: true });
     logger.info('Tables synced successfully.');
 
     // Give existing customers a per-shop number (C1, C2…) used in invoice numbers
     await backfillCustomerNumbers(db);
+
+    // Give vendors created before vendor_code existed a code (V001, V002…)
+    await backfillVendorCodes();
   } catch (err) {
     logger.error('Database connection or sync error:', err);
   }

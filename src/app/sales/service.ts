@@ -361,6 +361,9 @@ class SaleService {
 
       const { count, rows: sales } = await Sale.findAndCountAll({
         where,
+        // count bills, not bill × item join rows
+        distinct: true,
+        col: 'id',
         include: [
           { model: SaleItem },
           { model: Customer, attributes: ['id', 'name', 'phone'] },
@@ -376,6 +379,24 @@ class SaleService {
         page: Number(page),
         totalPages: Math.ceil(count / Number(limit)),
       });
+    } catch (error: any) {
+      return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500);
+    }
+  }
+
+  /** Light lookup by invoice number — used when a POS receipt barcode is scanned. */
+  async getSaleByInvoiceNoService(req: any) {
+    try {
+      const invoiceNo = String(req.params.invoice_no || '').trim().toUpperCase();
+      if (!invoiceNo) return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC400, 'Invoice number is required');
+
+      const sale = await Sale.findOne({
+        where: { shop_id: req.shopId, invoice_no: invoiceNo },
+        attributes: ['id', 'invoice_no', 'customer_id', 'customer_name', 'customer_phone', 'date', 'total', 'amount_paid', 'amount_due', 'payment_status'],
+      });
+      if (!sale) return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC404, `Bill ${invoiceNo} not found`);
+
+      return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC200, RES_MESSAGE.EM200, { sale });
     } catch (error: any) {
       return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500);
     }

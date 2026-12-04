@@ -40,6 +40,8 @@ class PartialPaymentService {
 
       const { count, rows: partialPayments } = await PartialPayment.findAndCountAll({
         where,
+        distinct: true,
+        col: 'id',
         include: [
           { model: Customer, attributes: ['id', 'name', 'phone'], required: false },
         ],

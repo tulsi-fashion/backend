@@ -1,12 +1,24 @@
-import { IsString, IsNumber, IsOptional, IsArray, Min, MaxLength, Matches, ArrayMaxSize } from 'class-validator';
+import { IsString, IsNumber, IsBoolean, IsOptional, IsArray, IsUUID, Min, MaxLength, Matches, ArrayMaxSize } from 'class-validator';
 import { Type } from 'class-transformer';
 
-export class CreateVendorPurchaseDTO {
+const VENDOR_CODE = /^[A-Za-z0-9_-]{1,30}$/;
+const VENDOR_CODE_MSG = 'Vendor code can only have letters, numbers, - and _ (max 30)';
+
+export class CreateVendorDTO {
   @IsString() @MaxLength(100)
-  vendor_name!: string;
+  name!: string;
 
   @IsString() @Matches(/^\d{10}$/, { message: 'Vendor mobile must be 10 digits' })
-  vendor_phone!: string;
+  phone!: string;
+
+  // Left blank → next free V001, V002, …
+  @IsOptional() @IsString() @Matches(VENDOR_CODE, { message: VENDOR_CODE_MSG })
+  vendor_code?: string;
+}
+
+export class CreateVendorPurchaseDTO {
+  @IsString() @IsUUID('4', { message: 'Select a vendor' })
+  vendor_id!: string;
 
   @IsString() @MaxLength(150)
   item_name!: string;
@@ -63,6 +75,15 @@ export class UpdateVendorDTO {
   @IsOptional() @IsString() @Matches(/^\d{10}$/, { message: 'Vendor mobile must be 10 digits' })
   phone?: string;
 
+  // Accepted only so clients can echo it back; the service rejects any change (code is fixed once added)
+  @IsOptional() @IsString()
+  vendor_code?: string;
+
   @IsOptional() @IsString() @MaxLength(1000)
   notes?: string;
+}
+
+export class VendorStatusDTO {
+  @IsBoolean()
+  is_active!: boolean;
 }

@@ -112,6 +112,8 @@ class CreditService {
 
       const { count, rows: credits } = await Credit.findAndCountAll({
         where,
+        distinct: true,
+        col: 'id',
         include: [{ model: Customer, attributes: ['id', 'name', 'phone'] }],
         order: [['date', 'DESC'], ['created_at', 'DESC']],
         limit: Number(limit),

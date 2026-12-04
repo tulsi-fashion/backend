@@ -126,6 +126,8 @@ export class MasterCrud {
 
       const { count, rows } = await this.cfg.model.findAndCountAll({
         where,
+        distinct: true,
+        col: 'id',
         order,
         limit: pageSize,
         offset: (pageNo - 1) * pageSize,

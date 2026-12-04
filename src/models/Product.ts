@@ -13,6 +13,7 @@ import {
 } from 'sequelize-typescript';
 import { v4 as uuidv4 } from 'uuid';
 import Category from './Category';
+import Vendor from './Vendor';
 import ProductVariant from './ProductVariant';
 import ProductFile from './ProductFile';
 
@@ -38,6 +39,14 @@ export default class Product extends Model {
 
   @BelongsTo(() => Category)
   category_info!: Category;
+
+  /** Supplier this product is bought from (optional). Picked from active vendors. */
+  @ForeignKey(() => Vendor)
+  @Column({ type: DataType.UUID, allowNull: true })
+  vendor_id!: string | null;
+
+  @BelongsTo(() => Vendor, { foreignKey: 'vendor_id', constraints: false })
+  vendor_info!: Vendor;
 
   @Column({ type: DataType.DECIMAL(10, 2), allowNull: false })
   purchase_price!: number;

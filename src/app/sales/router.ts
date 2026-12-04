@@ -44,6 +44,15 @@ class SaleRouterClass {
     }
   }
 
+  private async getByInvoiceNo(req: any, res: any): Promise<void> {
+    try {
+      const result = await SaleService.getSaleByInvoiceNoService(req);
+      res.status((result as any)?.success?.statusCode || (result as any)?.error?.statusCode).json(result);
+    } catch (error: any) {
+      res.status(STATUS_CODE.EC500).json(Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500));
+    }
+  }
+
   private async getById(req: any, res: any): Promise<void> {
     try {
       const result = await SaleService.getSaleByIdService(req);
@@ -94,6 +103,8 @@ class SaleRouterClass {
     this.router.post('/', handleAuthorization, dtoValidationMiddleware(CreateSaleDTO), this.create.bind(this));
     // Public invoice link — no auth required. Needs matching invoice_no + customer_id.
     this.router.get('/public/:invoice_no/:customer_id', this.getPublic.bind(this));
+    // Scanned POS-receipt barcode → bill (before '/:id' so it isn't read as an id)
+    this.router.get('/invoice/:invoice_no', handleAuthorization, this.getByInvoiceNo.bind(this));
     this.router.get('/:id/edit-data', handleAuthorization, this.getEditData.bind(this));
     this.router.get('/:id', handleAuthorization, this.getById.bind(this));
     this.router.put('/:id', handleAuthorization, dtoValidationMiddleware(EditSaleDTO), this.edit.bind(this));

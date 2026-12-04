@@ -28,6 +28,10 @@ export class CreateProductDTO {
   @IsUUID()
   category_id!: string;
 
+  // Supplier (required) — must be an active vendor
+  @IsUUID('4', { message: 'Vendor is required' })
+  vendor_id!: string;
+
   @IsNumber() @Type(() => Number)
   purchase_price!: number;
 
@@ -56,6 +60,10 @@ export class UpdateProductDTO {
 
   @IsOptional() @IsUUID()
   category_id?: string;
+
+  // Vendor can be changed but not removed
+  @IsOptional() @IsUUID('4', { message: 'Vendor is required' })
+  vendor_id?: string;
 
   @IsOptional() @IsNumber() @Type(() => Number)
   purchase_price?: number;

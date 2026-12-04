@@ -1,10 +1,11 @@
-import { Op, fn, col } from 'sequelize';
+import { Op, fn, col, literal, Transaction } from 'sequelize';
 import Handler from '../../common/handler';
 import { RES_MESSAGE, RES_STATUS, STATUS_CODE } from '../../common/statusMessageCode';
 import { db } from '../../config/db';
 import Vendor from '../../models/Vendor';
 import VendorPurchase from '../../models/VendorPurchase';
 import VendorPayment from '../../models/VendorPayment';
+import { lockShopForNumbering } from '../../common/invoiceNumber';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -116,7 +117,36 @@ async function vendorTotals(shopId: string, vendorIds?: string[]) {
   return map;
 }
 
-function withDue(t: { total_purchase: number; total_paid: number } | undefined) {
+/** Normalised vendor code (trimmed, upper-case) or null when blank. */
+const cleanCode = (c: unknown) => (typeof c === 'string' && c.trim() ? c.trim().toUpperCase() : null);
+
+/** Next free V001-style code for the shop. */
+async function nextVendorCode(shopId: string, t?: Transaction) {
+  const rows = (await Vendor.findAll({
+    where: { shop_id: shopId, vendor_code: { [Op.iRegexp]: '^V[0-9]+$' } },
+    attributes: ['vendor_code'],
+    raw: true,
+    transaction: t,
+  })) as unknown as { vendor_code: string }[];
+  const max = rows.reduce((m, r) => Math.max(m, Number(r.vendor_code.slice(1)) || 0), 0);
+  return `V${String(max + 1).padStart(3, '0')}`;
+}
+
+/** Give codes (V001, V002, … by creation order) to vendors created before vendor_code existed. Run on startup. */
+export async function backfillVendorCodes() {
+  const missing = await Vendor.findAll({ where: { vendor_code: null }, order: [['created_at', 'ASC']] });
+  for (const v of missing) {
+    await v.update({ vendor_code: await nextVendorCode(v.shop_id) });
+  }
+}
+
+/** Deleted vendors are read-only: their purchases/payments can't be changed. */
+async function isVendorDeleted(shopId: string, vendorId: string) {
+  const v = await Vendor.findOne({ where: { id: vendorId, shop_id: shopId }, attributes: ['is_deleted'] });
+  return !v || v.is_deleted;
+}
+
+function withDue(t:{ total_purchase: number; total_paid: number } | undefined) {
   const total_purchase = r2(t?.total_purchase || 0);
   const total_paid = r2(t?.total_paid || 0);
   return { total_purchase, total_paid, due: r2(Math.max(0, total_purchase - total_paid)) };
@@ -127,11 +157,27 @@ class VendorService {
     try {
       const shopId = req.shopId;
       const search = String(req.query.search || '').trim();
+      // all (incl. deleted, marked) | active | inactive | deleted
+      const status = String(req.query.status || 'all');
       const where: any = { shop_id: shopId };
+      if (status === 'active') Object.assign(where, { is_deleted: false, is_active: true });
+      if (status === 'inactive') Object.assign(where, { is_deleted: false, is_active: false });
+      if (status === 'deleted') where.is_deleted = true;
       if (search) {
-        where[Op.or] = [{ name: { [Op.iLike]: `%${search}%` } }, { phone: { [Op.iLike]: `%${search}%` } }];
+        where[Op.or] = [
+          { name: { [Op.iLike]: `%${search}%` } },
+          { phone: { [Op.iLike]: `%${search}%` } },
+          { vendor_code: { [Op.iLike]: `%${search}%` } },
+        ];
       }
-      const vendors = await Vendor.findAll({ where, order: [['name', 'ASC']] });
+      const live = { shop_id: shopId, is_deleted: false };
+      const [vendors, cAll, cActive, cInactive] = await Promise.all([
+        // deleted vendors last
+        Vendor.findAll({ where, order: [['is_deleted', 'ASC'], ['name', 'ASC']] }),
+        Vendor.count({ where: { shop_id: shopId } }),
+        Vendor.count({ where: { ...live, is_active: true } }),
+        Vendor.count({ where: { ...live, is_active: false } }),
+      ]);
       const totals = await vendorTotals(shopId, vendors.map(v => v.id));
       const rows = vendors.map(v => {
         const t = totals.get(v.id);
@@ -142,8 +188,58 @@ class VendorService {
           last_purchase_date: t?.last_purchase_date || null,
         };
       });
-      return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC200, RES_MESSAGE.EM200, { vendors: rows });
+      return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC200, RES_MESSAGE.EM200, {
+        vendors: rows,
+        counts: { all: cAll, active: cActive, inactive: cInactive, deleted: cAll - cActive - cInactive },
+      });
     } catch (error: any) {
+      return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500);
+    }
+  }
+
+  /** Every active vendor (no pagination), light fields only — for the purchase vendor dropdown. */
+  async vendorOptionsService(req: any) {
+    try {
+      const vendors = await Vendor.findAll({
+        where: { shop_id: req.shopId, is_deleted: false, is_active: true },
+        attributes: ['id', 'name', 'phone', 'vendor_code'],
+        order: [['name', 'ASC']],
+      });
+      return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC200, RES_MESSAGE.EM200, { vendors });
+    } catch (error: any) {
+      return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500);
+    }
+  }
+
+  async createVendorService(req: any) {
+    const t = await db.transaction();
+    try {
+      const shopId = req.shopId;
+      const name = String(req.body.name).trim();
+      const phone = String(req.body.phone);
+      let code = cleanCode(req.body.vendor_code);
+
+      // serialise code allocation per shop
+      await lockShopForNumbering(shopId, t);
+
+      if (await Vendor.findOne({ where: { shop_id: shopId, phone, is_deleted: false }, transaction: t })) {
+        await t.rollback();
+        return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC409, 'A vendor with this mobile number already exists');
+      }
+      if (code) {
+        if (await Vendor.findOne({ where: { shop_id: shopId, vendor_code: code }, transaction: t })) {
+          await t.rollback();
+          return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC409, `Vendor code ${code} is already used`);
+        }
+      } else {
+        code = await nextVendorCode(shopId, t);
+      }
+
+      const vendor = await Vendor.create({ shop_id: shopId, name, phone, vendor_code: code }, { transaction: t });
+      await t.commit();
+      return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC201, RES_MESSAGE.EM201, { vendor });
+    } catch (error: any) {
+      await t.rollback();
       return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500);
     }
   }
@@ -151,6 +247,7 @@ class VendorService {
   async getVendorService(req: any) {
     try {
       const shopId = req.shopId;
+      // deleted vendors can still be viewed (read-only) from the Deleted list
       const vendor = await Vendor.findOne({ where: { id: req.params.id, shop_id: shopId } });
       if (!vendor) return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC404, 'Vendor not found');
 
@@ -177,12 +274,12 @@ class VendorService {
     }
   }
 
-  /** Records a purchase; vendor is found by mobile number or created automatically. */
+  /** Records a purchase against an existing vendor (picked by vendor_id). */
   async createPurchaseService(req: any) {
     const t = await db.transaction();
     try {
       const shopId = req.shopId;
-      const { vendor_name, vendor_phone, item_name, qty, total_cost, photo_urls, date, notes, amount_paid, payment_method } = req.body;
+      const { vendor_id, item_name, qty, total_cost, photo_urls, date, notes, amount_paid, payment_method } = req.body;
       const total = r2(Number(total_cost));
       const paidNow = r2(Number(amount_paid) || 0);
       if (paidNow > total) {
@@ -190,10 +287,14 @@ class VendorService {
         return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC400, `Paid amount can't be more than total (₹${total})`);
       }
 
-      let vendor = await Vendor.findOne({ where: { shop_id: shopId, phone: vendor_phone }, transaction: t });
-      const vendorCreated = !vendor;
+      const vendor = await Vendor.findOne({ where: { id: vendor_id, shop_id: shopId, is_deleted: false }, transaction: t });
       if (!vendor) {
-        vendor = await Vendor.create({ shop_id: shopId, name: String(vendor_name).trim(), phone: vendor_phone }, { transaction: t });
+        await t.rollback();
+        return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC404, 'Vendor not found — add the vendor first');
+      }
+      if (!vendor.is_active) {
+        await t.rollback();
+        return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC400, `${vendor.name} is inactive — activate the vendor to record purchases`);
       }
 
       const purchase = await VendorPurchase.create({
@@ -221,7 +322,7 @@ class VendorService {
       }
 
       await t.commit();
-      return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC201, RES_MESSAGE.EM201, { vendor, purchase, vendor_created: vendorCreated });
+      return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC201, RES_MESSAGE.EM201, { vendor, purchase });
     } catch (error: any) {
       await t.rollback();
       return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500);
@@ -231,7 +332,8 @@ class VendorService {
   async addPaymentService(req: any) {
     try {
       const shopId = req.shopId;
-      const vendor = await Vendor.findOne({ where: { id: req.params.id, shop_id: shopId } });
+      // inactive vendors can still be paid (clearing old dues); deleted ones can't
+      const vendor = await Vendor.findOne({ where: { id: req.params.id, shop_id: shopId, is_deleted: false } });
       if (!vendor) return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC404, 'Vendor not found');
 
       const amount = r2(Number(req.body.amount));
@@ -274,11 +376,18 @@ class VendorService {
   async updateVendorService(req: any) {
     try {
       const shopId = req.shopId;
-      const vendor = await Vendor.findOne({ where: { id: req.params.id, shop_id: shopId } });
+      const vendor = await Vendor.findOne({ where: { id: req.params.id, shop_id: shopId, is_deleted: false } });
       if (!vendor) return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC404, 'Vendor not found');
       const { name, phone, notes } = req.body;
+
+      // vendor_code is fixed once the vendor is added
+      const code = cleanCode(req.body.vendor_code);
+      if (code && code !== vendor.vendor_code) {
+        return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC400, "Vendor code can't be changed after the vendor is added");
+      }
+
       if (phone && phone !== vendor.phone) {
-        const clash = await Vendor.findOne({ where: { shop_id: shopId, phone } });
+        const clash = await Vendor.findOne({ where: { shop_id: shopId, phone, is_deleted: false } });
         if (clash) return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC409, 'Another vendor already has this mobile number');
       }
       await vendor.update({
@@ -292,6 +401,32 @@ class VendorService {
     }
   }
 
+  /** Activate / deactivate. Inactive vendors can't be picked for new purchases. */
+  async setVendorStatusService(req: any) {
+    try {
+      const shopId = req.shopId;
+      const vendor = await Vendor.findOne({ where: { id: req.params.id, shop_id: shopId, is_deleted: false } });
+      if (!vendor) return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC404, 'Vendor not found');
+      await vendor.update({ is_active: Boolean(req.body.is_active) });
+      return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC200, RES_MESSAGE.EM208, { vendor });
+    } catch (error: any) {
+      return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500);
+    }
+  }
+
+  /** Soft delete — permanent from the app's point of view (no restore). Purchases/payments stay in the DB. */
+  async deleteVendorService(req: any) {
+    try {
+      const shopId = req.shopId;
+      const vendor = await Vendor.findOne({ where: { id: req.params.id, shop_id: shopId, is_deleted: false } });
+      if (!vendor) return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC404, 'Vendor not found');
+      await vendor.update({ is_deleted: true, is_active: false, deleted_at: new Date() });
+      return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC200, RES_MESSAGE.EM210, { deleted: true });
+    } catch (error: any) {
+      return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500);
+    }
+  }
+
   /** Deletes a purchase along with the payment recorded with it. */
   async deletePurchaseService(req: any) {
     const t = await db.transaction();
@@ -299,6 +434,10 @@ class VendorService {
       const shopId = req.shopId;
       const purchase = await VendorPurchase.findOne({ where: { id: req.params.purchaseId, shop_id: shopId }, transaction: t });
       if (!purchase) { await t.rollback(); return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC404, 'Purchase not found'); }
+      if (await isVendorDeleted(shopId, purchase.vendor_id)) {
+        await t.rollback();
+        return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC400, "This vendor is deleted — its records can't be changed");
+      }
       await VendorPayment.destroy({ where: { shop_id: shopId, purchase_id: purchase.id }, transaction: t });
       await purchase.destroy({ transaction: t });
       await t.commit();
@@ -312,8 +451,12 @@ class VendorService {
   async deletePaymentService(req: any) {
     try {
       const shopId = req.shopId;
-      const n = await VendorPayment.destroy({ where: { id: req.params.paymentId, shop_id: shopId } });
-      if (!n) return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC404, 'Payment not found');
+      const payment = await VendorPayment.findOne({ where: { id: req.params.paymentId, shop_id: shopId } });
+      if (!payment) return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC404, 'Payment not found');
+      if (await isVendorDeleted(shopId, payment.vendor_id)) {
+        return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC400, "This vendor is deleted — its records can't be changed");
+      }
+      await payment.destroy();
       return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC200, RES_MESSAGE.EM200, { deleted: true });
     } catch (error: any) {
       return Handler.Error(RES_STATUS.E2, STATUS_CODE.EC500, RES_MESSAGE.EM500);
@@ -327,12 +470,18 @@ class VendorService {
       const from = String(req.query.from || '');
       const to = String(req.query.to || '');
       const range = from && to ? { date: { [Op.between]: [from, to] } } : {};
+      // Outstanding due only for vendors still in the app; period spend includes everyone (money really spent)
+      const liveVendor = {
+        vendor_id: {
+          [Op.in]: literal(`(SELECT v.id FROM vendors v WHERE v.shop_id = ${db.escape(shopId)} AND v.is_deleted = false)`),
+        },
+      };
       const [allPurchase, allPaid, periodPurchase, periodPaid, vendorCount] = await Promise.all([
-        VendorPurchase.sum('total_cost', { where: { shop_id: shopId } }),
-        VendorPayment.sum('amount', { where: { shop_id: shopId } }),
+        VendorPurchase.sum('total_cost', { where: { shop_id: shopId, ...liveVendor } }),
+        VendorPayment.sum('amount', { where: { shop_id: shopId, ...liveVendor } }),
         VendorPurchase.sum('total_cost', { where: { shop_id: shopId, ...range } }),
         VendorPayment.sum('amount', { where: { shop_id: shopId, ...range } }),
-        Vendor.count({ where: { shop_id: shopId } }),
+        Vendor.count({ where: { shop_id: shopId, is_deleted: false } }),
       ]);
       return Handler.Success(RES_STATUS.E1, STATUS_CODE.EC200, RES_MESSAGE.EM200, {
         vendor_count: vendorCount,
