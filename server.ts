@@ -46,19 +46,11 @@ const httpServer = createServer(app);
 (async () => {
   try {
     await db.authenticate();
-    logger.info('PostgreSQL database connected successfully.');
+    logger.info('MySQL database connected successfully.');
 
-    // sync({ alter }) doesn't add new values to an existing Postgres ENUM — do it explicitly
-    await db.query(`DO $$ BEGIN
-      IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'enum_credits_type') THEN
-        ALTER TYPE "enum_credits_type" ADD VALUE IF NOT EXISTS 'adjustment';
-      END IF;
-    END $$;`);
-
-    // Vendor mobile uniqueness moved to a partial index (non-deleted vendors only); drop the old full one
-    await db.query('DROP INDEX IF EXISTS "vendors_shop_phone_unique"');
-
-    await db.sync({ alter: true });
+    // Creates missing tables only. Don't use { alter: true } on MySQL: it adds another
+    // duplicate unique index on every restart until the 64-index limit is hit.
+    await db.sync();
     logger.info('Tables synced successfully.');
 
     // Give existing customers a per-shop number (C1, C2…) used in invoice numbers

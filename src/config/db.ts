@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 dotenv.config();
 
+import { Op } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import db_config from './index';
 
@@ -48,3 +49,7 @@ export const db = new Sequelize({
   },
   models: [Shop, User, Product, ProductVariant, ProductFile, Purchase, Customer, Sale, SaleItem, Credit, PartialPayment, Category, Size, Stitching, SaleEdit, Vendor, VendorPurchase, VendorPayment, Expense],
 });
+
+// MySQL has no ILIKE. Our text columns use a case-sensitive collation (utf8mb4_bin),
+// so Op.iLike searches compare with a case-insensitive one instead.
+(db.getQueryInterface().queryGenerator as any).OperatorMap[Op.iLike] = 'COLLATE utf8mb4_unicode_ci LIKE';

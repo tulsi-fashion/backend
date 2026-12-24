@@ -7,9 +7,9 @@ const db_config = {
   JWT_REFRESH_SECRET: process.env.JWT_REFRESH_SECRET || 'tulshi_refresh_secret',
   DB: {
     DB_HOST: process.env.DB_HOST || 'localhost',
-    DB_PORT: Number(process.env.DB_PORT) || 5432,
+    DB_PORT: Number(process.env.DB_PORT) || 3306,
     DB_NAME: process.env.DB_NAME || 'tulshi_fashion',
-    DB_USER: process.env.DB_USER || 'postgres',
+    DB_USER: process.env.DB_USER || 'root',
     DB_PASSWORD: process.env.DB_PASSWORD || '',
   },
   R2: {

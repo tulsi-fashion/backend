@@ -66,7 +66,7 @@ class ReportService {
     if (paymentMethods.length) { parts.push(`s.payment_method IN (:paymentMethods)`); params.paymentMethods = paymentMethods; }
     if (paymentStatuses.length) { parts.push(`s.payment_status IN (:paymentStatuses)`); params.paymentStatuses = paymentStatuses; }
     if (customer) {
-      parts.push(`(s.customer_name ILIKE :customer OR s.customer_phone ILIKE :customer OR s.invoice_no ILIKE :customer)`);
+      parts.push(`(s.customer_name COLLATE utf8mb4_unicode_ci LIKE :customer OR s.customer_phone COLLATE utf8mb4_unicode_ci LIKE :customer OR s.invoice_no COLLATE utf8mb4_unicode_ci LIKE :customer)`);
       params.customer = `%${customer}%`;
     }
     if (minTotal !== undefined) { parts.push(`s.total >= :minTotal`); params.minTotal = minTotal; }
@@ -161,7 +161,7 @@ class ReportService {
 
       const monthlySales = await db.query(`
         SELECT
-          TO_CHAR(s.date::date, 'YYYY-MM') as period,
+          DATE_FORMAT(s.date, '%Y-%m') as period,
           SUM(s.total) as sales,
           SUM(s.gross_profit) as gross_profit,
           COUNT(s.id) as invoice_count
@@ -169,7 +169,7 @@ class ReportService {
         WHERE s.shop_id = :shopId
           AND s.date BETWEEN :from AND :to
           ${rawFilterSql}
-        GROUP BY TO_CHAR(s.date::date, 'YYYY-MM')
+        GROUP BY DATE_FORMAT(s.date, '%Y-%m')
         ORDER BY period ASC
       `, { replacements: rawParams, type: 'SELECT' as any }) as any[];
 
@@ -182,7 +182,7 @@ class ReportService {
 
       const weeklySales = await db.query(`
         SELECT
-          TO_CHAR(DATE_TRUNC('week', s.date::date), 'IYYY-"W"IW') as period,
+          DATE_FORMAT(s.date, '%x-W%v') as period,
           MIN(s.date) as period_start,
           SUM(s.total) as sales,
           SUM(s.gross_profit) as gross_profit,
@@ -191,8 +191,8 @@ class ReportService {
         WHERE s.shop_id = :shopId
           AND s.date BETWEEN :from AND :to
           ${rawFilterSql}
-        GROUP BY DATE_TRUNC('week', s.date::date)
-        ORDER BY DATE_TRUNC('week', s.date::date) ASC
+        GROUP BY DATE_FORMAT(s.date, '%x-W%v')
+        ORDER BY period ASC
       `, { replacements: rawParams, type: 'SELECT' as any }) as any[];
 
       const weeklyBreakdown = weeklySales.map((w: any) => ({

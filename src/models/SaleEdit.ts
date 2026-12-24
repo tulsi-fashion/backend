@@ -9,6 +9,7 @@ import {
   UpdatedAt,
 } from 'sequelize-typescript';
 import { v4 as uuidv4 } from 'uuid';
+import { jsonColumn } from '../common/jsonColumn';
 
 /**
  * Audit row written every time a bill is edited.
@@ -37,14 +38,14 @@ export default class SaleEdit extends Model {
   reason!: string | null;
 
   // Line changes: [{ name, size, from_qty, to_qty, price }]
-  @Column({ type: DataType.JSONB, allowNull: false, defaultValue: [] })
+  @Column(jsonColumn('changes', []))
   changes!: any[];
 
   // Full bill snapshots (totals + items) before and after the edit
-  @Column({ type: DataType.JSONB, allowNull: false })
+  @Column(jsonColumn('before'))
   before!: any;
 
-  @Column({ type: DataType.JSONB, allowNull: false })
+  @Column(jsonColumn('after'))
   after!: any;
 
   @Column({ type: DataType.DECIMAL(10, 2), allowNull: false })

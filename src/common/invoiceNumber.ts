@@ -39,14 +39,15 @@ export async function nextInvoiceNo(shopId: string, customerNo: number, customer
 /** One-time backfill: number existing customers per shop in creation order. Idempotent. */
 export async function backfillCustomerNumbers(sequelize: any) {
   await sequelize.query(
-    `WITH mx AS (
-       SELECT shop_id, COALESCE(MAX(customer_no), 0) AS m FROM customers GROUP BY shop_id
-     ), numbered AS (
+    `UPDATE customers
+     JOIN (
        SELECT c.id, mx.m + ROW_NUMBER() OVER (PARTITION BY c.shop_id ORDER BY c.created_at, c.id) AS n
-       FROM customers c JOIN mx ON mx.shop_id = c.shop_id
+       FROM customers c
+       JOIN (SELECT shop_id, COALESCE(MAX(customer_no), 0) AS m FROM customers GROUP BY shop_id) mx
+         ON mx.shop_id = c.shop_id
        WHERE c.customer_no IS NULL
-     )
-     UPDATE customers SET customer_no = numbered.n FROM numbered WHERE customers.id = numbered.id`,
+     ) numbered ON numbered.id = customers.id
+     SET customers.customer_no = numbered.n`,
     { type: QueryTypes.UPDATE }
   );
 }

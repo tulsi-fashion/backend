@@ -123,7 +123,7 @@ const cleanCode = (c: unknown) => (typeof c === 'string' && c.trim() ? c.trim().
 /** Next free V001-style code for the shop. */
 async function nextVendorCode(shopId: string, t?: Transaction) {
   const rows = (await Vendor.findAll({
-    where: { shop_id: shopId, vendor_code: { [Op.iRegexp]: '^V[0-9]+$' } },
+    where: { shop_id: shopId, vendor_code: { [Op.regexp]: '^[Vv][0-9]+$' } },
     attributes: ['vendor_code'],
     raw: true,
     transaction: t,

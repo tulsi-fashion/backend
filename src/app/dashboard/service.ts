@@ -229,24 +229,8 @@ class DashboardService {
       }
 
       // ── Aggregate helpers ───────────────────────────────────
-      const dialect = (Sale.sequelize?.getDialect?.() || 'postgres');
-      const isPg = dialect === 'postgres';
-      const dateCol = col('date');
-      const bucketExpr = (() => {
-        if (granularity === 'year') {
-          return isPg
-            ? literal(`to_char("date", 'YYYY')`)
-            : fn('strftime', '%Y', dateCol);
-        }
-        if (granularity === 'month') {
-          return isPg
-            ? literal(`to_char("date", 'YYYY-MM')`)
-            : fn('strftime', '%Y-%m', dateCol);
-        }
-        return isPg
-          ? literal(`to_char("date", 'YYYY-MM-DD')`)
-          : fn('strftime', '%Y-%m-%d', dateCol);
-      })();
+      const bucketFormat = { day: '%Y-%m-%d', month: '%Y-%m', year: '%Y' }[granularity] || '%Y-%m-%d';
+      const bucketExpr = literal(`DATE_FORMAT(\`date\`, '${bucketFormat}')`);
 
       async function periodAggregates(start: string, end: string) {
         const sumRow = (await Sale.findOne({

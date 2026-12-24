@@ -1,5 +1,6 @@
 import { Table, Column, Model, DataType, PrimaryKey, Default, Index, CreatedAt, UpdatedAt } from 'sequelize-typescript';
 import { v4 as uuidv4 } from 'uuid';
+import { jsonColumn } from '../common/jsonColumn';
 
 /** One purchase from a vendor (e.g. "Plazo pair" × 20 @ ₹150). Vendor-module only — not linked to products/stock. */
 @Table({ tableName: 'vendor_purchases', timestamps: true, underscored: true })
@@ -29,7 +30,7 @@ export default class VendorPurchase extends Model {
   total_cost!: number;
 
   // Design photos (public R2 URLs)
-  @Column({ type: DataType.JSONB, allowNull: false, defaultValue: [] })
+  @Column(jsonColumn('photo_urls', []))
   photo_urls!: string[];
 
   @Column({ type: DataType.DATEONLY, allowNull: false })

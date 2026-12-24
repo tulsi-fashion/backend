@@ -225,7 +225,7 @@ class ProductService {
           {
             id: {
               [Op.in]: literal(
-                `(SELECT pv.product_id FROM product_variants pv WHERE pv.shop_id = ${db.escape(shopId)} AND pv.barcode ILIKE ${db.escape(`%${search}%`)})`
+                `(SELECT pv.product_id FROM product_variants pv WHERE pv.shop_id = ${db.escape(shopId)} AND pv.barcode COLLATE utf8mb4_unicode_ci LIKE ${db.escape(`%${search}%`)})`
               ),
             },
           },

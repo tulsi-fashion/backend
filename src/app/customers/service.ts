@@ -65,12 +65,12 @@ class CustomerService {
       const to = isDate(req.query.to) ? req.query.to : null;
 
       // Correlated subqueries on the outer "Customer" row (only numbers/dates ever reach SQL, via escape)
-      const OWN = `s.customer_id = "Customer"."id" AND s.shop_id = "Customer"."shop_id"`;
+      const OWN = `s.customer_id = Customer.id AND s.shop_id = Customer.shop_id`;
       const PURCHASES = `(SELECT COALESCE(SUM(s.total), 0) FROM sales s WHERE ${OWN})`;
       const BILLS = `(SELECT COUNT(*) FROM sales s WHERE ${OWN})`;
       const LAST_BILL = `(SELECT MAX(s.date) FROM sales s WHERE ${OWN})`;
       const DUE = `(SELECT COALESCE(SUM(p.amount_due), 0) FROM partial_payments p
-        WHERE p.customer_id = "Customer"."id" AND p.shop_id = "Customer"."shop_id" AND p.status = 'open')`;
+        WHERE p.customer_id = Customer.id AND p.shop_id = Customer.shop_id AND p.status = 'open')`;
       const esc = (v: string | number) => db.escape(v);
 
       // conditions shared by every status tab (search + advanced filters)
@@ -106,7 +106,7 @@ class CustomerService {
         purchases: [[literal(PURCHASES), 'DESC'], ['name', 'ASC']],
         due: [[literal(DUE), 'DESC'], ['name', 'ASC']],
         bills: [[literal(BILLS), 'DESC'], ['name', 'ASC']],
-        recent: [literal(`${LAST_BILL} DESC NULLS LAST`), ['name', 'ASC']],
+        recent: [[literal(LAST_BILL), 'DESC'], ['name', 'ASC']],
         newest: [['created_at', 'DESC']],
       };
       const order = SORTS[req.query.sort] || SORTS.name;
