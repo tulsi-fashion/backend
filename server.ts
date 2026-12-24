@@ -154,16 +154,4 @@ httpServer.listen(port, () => {
   logger.info(`Environment: ${process.env.SERVER_MODE || 'DEV'}`);
 
   startDatabaseBackupCron();
-
-  const selfUrl = process.env.BACKEND_URL;
-  if (selfUrl) {
-    const { get } = selfUrl.startsWith('https') ? require('https') : require('http');
-    setInterval(() => {
-      get(`${selfUrl}/health`, (res: any) => {
-        logger.info(`Keep-alive ping → ${res.statusCode}`);
-      }).on('error', (err: Error) => {
-        logger.warn(`Keep-alive ping failed: ${err.message}`);
-      });
-    }, 2 * 60_000);
-  }
 });

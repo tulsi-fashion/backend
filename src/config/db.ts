@@ -25,7 +25,7 @@ import VendorPayment from '../models/VendorPayment';
 import Expense from '../models/Expense';
 
 export const db = new Sequelize({
-  dialect: 'postgres',
+  dialect: 'mysql',
   host: db_config.DB.DB_HOST,
   port: db_config.DB.DB_PORT,
   database: db_config.DB.DB_NAME,
